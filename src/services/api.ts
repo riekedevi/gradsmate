@@ -54,10 +54,23 @@ async function requestJson<T>(
     headers.set('X-Admin-Token', options.adminToken);
   }
 
-  const res = await fetch(url, {
-    ...options,
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers,
+    });
+  } catch {
+    throw new WorkspaceApiError('Tidak dapat terhubung ke server. Periksa koneksi atau muat ulang halaman.');
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    throw new WorkspaceApiError(
+      `Server backend (/api) tidak merespons di domain "${host}" (HTTP ${res.status}). Pastikan Anda membuka aplikasi dari link server aktif atau jalankan backend Node.`,
+    );
+  }
 
   const data = (await res.json().catch(() => ({}))) as {
     error?: string;
@@ -65,7 +78,7 @@ async function requestJson<T>(
   } & T;
   if (!res.ok) {
     throw new WorkspaceApiError(
-      data.error || 'Terjadi kendala saat menghubungi server.',
+      data.error || `Terjadi kendala saat menghubungi server (HTTP ${res.status}).`,
       data.googleAuthExpired,
     );
   }
@@ -94,11 +107,11 @@ export function loginAdmin(email: string, password: string) {
   });
 }
 
-export function loginAdminWithGoogle(googleToken: string) {
+export function loginAdminWithGoogle(googleToken: string, idToken?: string) {
   return requestJson<LoginResponse>('/api/auth/admin/google', {
     method: 'POST',
     token: googleToken,
-    body: JSON.stringify({}),
+    body: JSON.stringify({ idToken }),
   });
 }
 

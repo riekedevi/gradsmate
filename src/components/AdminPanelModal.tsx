@@ -34,7 +34,7 @@ import {
   formatIndonesianDate,
   toDateKey,
 } from '@/data/crewSchedule';
-import { googleSignIn } from '@/firebase';
+import { adminGoogleSignIn } from '@/firebase';
 import {
   AuthStatusResponse,
   bootstrapAdminAccount,
@@ -243,8 +243,8 @@ export function AdminPanelModal({
     setAuthError('');
     setAuthLoading(true);
     try {
-      const googleRes = await googleSignIn();
-      const loginRes = await loginAdminWithGoogle(googleRes.accessToken);
+      const googleRes = await adminGoogleSignIn();
+      const loginRes = await loginAdminWithGoogle(googleRes.accessToken, googleRes.idToken);
       onLoginSuccess(loginRes.token, loginRes.user);
     } catch (err) {
       setAuthError(
@@ -603,6 +603,8 @@ export function AdminPanelModal({
                   </button>
                 </div>
 
+                {authError && <p className="form-message form-error">{authError}</p>}
+
                 <div className="admin-or-divider">
                   <span>atau masuk dengan email &amp; password</span>
                 </div>
@@ -636,7 +638,6 @@ export function AdminPanelModal({
                         required
                       />
                     </label>
-                    {authError && <p className="form-message form-error">{authError}</p>}
                     <button
                       type="submit"
                       className="button button-primary tally-open-btn"
@@ -674,7 +675,6 @@ export function AdminPanelModal({
                         required
                       />
                     </label>
-                    {authError && <p className="form-message form-error">{authError}</p>}
                     <button
                       type="submit"
                       className="button button-primary tally-open-btn"

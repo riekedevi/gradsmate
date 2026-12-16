@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import express, { NextFunction, Request, Response } from 'express';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
 
 type CrewStatus = 'ready' | 'not_ready';
 type CrewAreaOption = 'Solo Raya' | 'Yogyakarta' | 'Solo Raya & Yogyakarta';
@@ -121,13 +122,18 @@ const SESSION_SECRET =
   process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
-function loadOAuthAppMeta(): { clientId: string | null; projectNumber: string | null } {
+function loadOAuthAppMeta(): {
+  clientId: string | null;
+  projectNumber: string | null;
+  apiKey: string | null;
+} {
   try {
     const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(cfgPath)) return { clientId: null, projectNumber: null };
+    if (!fs.existsSync(cfgPath)) return { clientId: null, projectNumber: null, apiKey: null };
     const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
       oAuthClientId?: string;
       messagingSenderId?: string;
+      apiKey?: string;
     };
     return {
       clientId:
@@ -138,9 +144,13 @@ function loadOAuthAppMeta(): { clientId: string | null; projectNumber: string | 
         typeof raw.messagingSenderId === 'string' && raw.messagingSenderId.trim()
           ? raw.messagingSenderId.trim()
           : null,
+      apiKey:
+        typeof raw.apiKey === 'string' && raw.apiKey.trim()
+          ? raw.apiKey.trim()
+          : null,
     };
   } catch {
-    return { clientId: null, projectNumber: null };
+    return { clientId: null, projectNumber: null, apiKey: null };
   }
 }
 
@@ -685,48 +695,102 @@ async function startServer() {
   app.post('/api/auth/admin/google', checkRateLimit, async (req, res) => {
     const authHeader = req.headers.authorization;
     const bodyToken = typeof req.body?.accessToken === 'string' ? req.body.accessToken.trim() : '';
+    const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
     const googleToken =
       authHeader && authHeader.startsWith('Bearer ')
         ? authHeader.slice('Bearer '.length).trim()
         : bodyToken;
 
-    if (!googleToken || /[\r\n\s]/.test(googleToken)) {
+    if (
+      (!googleToken && !idToken) ||
+      (googleToken && /[\r\n\s]/.test(googleToken)) ||
+      (idToken && /[\r\n\s]/.test(idToken))
+    ) {
       res.status(400).json({ error: 'Token Google tidak valid.' });
       return;
     }
 
     try {
-      const verifyRes = await fetch('https://oauth2.googleapis.com/tokeninfo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ access_token: googleToken }).toString(),
-      });
+      let verifiedEmail = '';
+      let isEmailVerified = false;
+      let tokenVerifiedForProject = false;
 
-      const info = (await verifyRes.json().catch(() => ({}))) as {
-        email?: string;
-        email_verified?: string | boolean;
-        aud?: string;
-        azp?: string;
-        exp?: string;
-      };
+      if (idToken && OAUTH_APP_META.apiKey) {
+        const lookupRes = await fetch(
+          `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(OAUTH_APP_META.apiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken }),
+          },
+        );
 
-      if (!verifyRes.ok) {
-        res.status(401).json({ error: 'Verifikasi akun Google gagal. Silakan coba lagi.' });
-        return;
+        if (lookupRes.ok) {
+          const lookupData = (await lookupRes.json().catch(() => ({}))) as {
+            users?: Array<{ email?: string; emailVerified?: boolean }>;
+          };
+          const fbUser = lookupData.users?.[0];
+          if (fbUser?.email) {
+            verifiedEmail = fbUser.email.trim().toLowerCase();
+            isEmailVerified = Boolean(fbUser.emailVerified);
+            tokenVerifiedForProject = true;
+          }
+        }
       }
 
-      const verifiedEmail =
-        typeof info.email === 'string' ? info.email.trim().toLowerCase() : '';
-      const isEmailVerified = info.email_verified === 'true' || info.email_verified === true;
-      const clientMatches =
-        (!OAUTH_APP_META.clientId && !OAUTH_APP_META.projectNumber) ||
-        (OAUTH_APP_META.clientId &&
-          (info.aud === OAUTH_APP_META.clientId || info.azp === OAUTH_APP_META.clientId)) ||
-        (OAUTH_APP_META.projectNumber &&
-          (String(info.aud || '').startsWith(`${OAUTH_APP_META.projectNumber}-`) ||
-            String(info.azp || '').startsWith(`${OAUTH_APP_META.projectNumber}-`)));
+      if (!tokenVerifiedForProject && googleToken) {
+        const verifyRes = await fetch('https://oauth2.googleapis.com/tokeninfo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ access_token: googleToken }).toString(),
+        });
 
-      if (!isEmailVerified || !clientMatches) {
+        const info = (await verifyRes.json().catch(() => ({}))) as {
+          email?: string;
+          email_verified?: string | boolean;
+          aud?: string;
+          azp?: string;
+        };
+
+        if (!verifyRes.ok) {
+          res.status(401).json({ error: 'Verifikasi akun Google gagal. Silakan coba lagi.' });
+          return;
+        }
+
+        const clientMatches =
+          (!OAUTH_APP_META.clientId && !OAUTH_APP_META.projectNumber) ||
+          (OAUTH_APP_META.clientId &&
+            (info.aud === OAUTH_APP_META.clientId || info.azp === OAUTH_APP_META.clientId)) ||
+          (OAUTH_APP_META.projectNumber &&
+            (String(info.aud || '').startsWith(`${OAUTH_APP_META.projectNumber}-`) ||
+              String(info.azp || '').startsWith(`${OAUTH_APP_META.projectNumber}-`)));
+
+        if (!clientMatches) {
+          res.status(403).json({ error: 'Akun Google tidak terverifikasi untuk aplikasi ini.' });
+          return;
+        }
+
+        verifiedEmail = typeof info.email === 'string' ? info.email.trim().toLowerCase() : '';
+        isEmailVerified = info.email_verified === 'true' || info.email_verified === true;
+
+        if (!verifiedEmail) {
+          const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+            headers: { Authorization: `Bearer ${googleToken}` },
+          });
+          if (userInfoRes.ok) {
+            const profile = (await userInfoRes.json().catch(() => ({}))) as {
+              email?: string;
+              email_verified?: boolean;
+            };
+            verifiedEmail = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
+            isEmailVerified = Boolean(profile.email_verified);
+          }
+        }
+
+        tokenVerifiedForProject = true;
+      }
+
+      if (!tokenVerifiedForProject || !isEmailVerified || !verifiedEmail) {
         res.status(403).json({ error: 'Akun Google tidak terverifikasi untuk aplikasi ini.' });
         return;
       }
@@ -1990,6 +2054,22 @@ async function startServer() {
     } catch {
       res.status(502).json({ error: 'Gagal menghubungi Gmail API.' });
     }
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint API tidak ditemukan.' });
+  });
+
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (req.path.startsWith('/api/') || req.originalUrl.startsWith('/api/')) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+          ? (err as { status: number }).status
+          : 400;
+      res.status(status).json({ error: 'Permintaan tidak dapat diproses oleh server.' });
+      return;
+    }
+    next(err);
   });
 
   const isProd = process.env.NODE_ENV === 'production';
