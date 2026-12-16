@@ -144,9 +144,8 @@ h1 em, h2 span { color: #71183c; font-style: normal; }
 .slot-full-label { color: #a62b49; font-size: 11px; font-weight: 700; flex-shrink: 0; }
 .schedule-footnote { margin: 16px 0 0; color: #725d62; font-size: 11px; line-height: 1.6; }
 
-.footer-admin-btn { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 1px solid #e2bec9; border-radius: 50%; background: #fff; color: #9e3c5e; cursor: pointer; transition: background .2s ease, color .2s ease, border-color .2s ease; }
-.footer-admin-btn:hover { background: #9e3c5e; color: #fff; border-color: #9e3c5e; }
-.admin-icon-trigger { width: 32px; height: 32px; }
+.footer-admin-btn { width: 20px; height: 20px; display: inline-block; padding: 0; border: 1px solid #efe3e7; border-radius: 50%; background: #fff; cursor: pointer; transition: border-color .2s ease, background .2s ease; }
+.footer-admin-btn:hover { background: #fffafc; border-color: #e4cdd5; }
 
 /* Admin Panel Modal */
 .admin-panel-modal { width: min(620px, 100%); max-height: 90vh; overflow-y: auto; padding: 30px; }

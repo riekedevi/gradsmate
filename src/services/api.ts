@@ -15,7 +15,6 @@ export type PublicStateResponse = {
 };
 
 export type AuthStatusResponse = {
-  adminEmail: string;
   adminConfigured: boolean;
 };
 

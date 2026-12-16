@@ -402,7 +402,6 @@ async function startServer() {
       (envAdminPassword && envAdminPassword.length > 0) || store.adminPasswordHash,
     );
     res.json({
-      adminEmail: ADMIN_EMAIL,
       adminConfigured,
     });
   });
@@ -418,7 +417,7 @@ async function startServer() {
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
     if (email !== ADMIN_EMAIL) {
-      res.status(403).json({ error: `Hanya email ${ADMIN_EMAIL} yang diizinkan sebagai Admin.` });
+      res.status(403).json({ error: 'Email tidak diizinkan sebagai Admin.' });
       return;
     }
 
@@ -517,7 +516,7 @@ async function startServer() {
 
     if (!crew.passwordHash && (!envCrewPass || envCrewPass.length === 0)) {
       res.status(400).json({
-        error: `Password untuk ${crew.username} belum diatur oleh Admin (${ADMIN_EMAIL}).`,
+        error: `Password untuk ${crew.username} belum diatur oleh Admin.`,
       });
       return;
     }

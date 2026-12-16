@@ -91,7 +91,7 @@ export function AdminPanelModal({
 
   const [crewUsername, setCrewUsername] = useState('');
   const [crewPassword, setCrewPassword] = useState('');
-  const [adminEmail, setAdminEmail] = useState('riekedevif@gmail.com');
+  const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [bootstrapPassword, setBootstrapPassword] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
@@ -138,7 +138,6 @@ export function AdminPanelModal({
     fetchAuthStatus()
       .then((status) => {
         setAuthStatus(status);
-        setAdminEmail(status.adminEmail);
       })
       .catch(() => {
         setAuthStatus(null);
@@ -463,9 +462,6 @@ export function AdminPanelModal({
 
             {loginMode === 'crew' ? (
               <form className="admin-pin-box" onSubmit={handleCrewLogin}>
-                <p>
-                  Login khusus crew tanpa email menggunakan username (contoh: <strong>CrewGM1</strong>, <strong>CrewGM2</strong>, <strong>CrewGM3</strong>) untuk mengisi jadwal Ready / Tidak Ready milikmu sendiri.
-                </p>
                 <label className="form-field">
                   <span>Username Crew</span>
                   <input
@@ -475,12 +471,12 @@ export function AdminPanelModal({
                       setCrewUsername(e.target.value);
                       setAuthError('');
                     }}
-                    placeholder="Contoh: CrewGM1"
+                    placeholder="Username"
                     required
                   />
                 </label>
                 <label className="form-field">
-                  <span>Password Crew</span>
+                  <span>Password</span>
                   <input
                     type="password"
                     value={crewPassword}
@@ -488,7 +484,7 @@ export function AdminPanelModal({
                       setCrewPassword(e.target.value);
                       setAuthError('');
                     }}
-                    placeholder="Masukkan password crew"
+                    placeholder="Password"
                     required
                   />
                 </label>
@@ -499,25 +495,26 @@ export function AdminPanelModal({
                   disabled={authLoading}
                 >
                   <LogIn size={16} />
-                  {authLoading ? 'Memverifikasi...' : 'Masuk sebagai Crew'}
+                  {authLoading ? 'Memverifikasi...' : 'Masuk'}
                 </button>
               </form>
             ) : authStatus && !authStatus.adminConfigured ? (
               <form className="admin-pin-box" onSubmit={handleAdminBootstrap}>
-                <p>
-                  Aktivasi awal akses penuh untuk email <strong>{authStatus.adminEmail}</strong>. Buat password admin pertama kali untuk mengelola seluruh jadwal, akun crew, dan link Tally.
-                </p>
                 <label className="form-field">
-                  <span>Email Admin</span>
+                  <span>Email</span>
                   <input
                     type="email"
                     value={adminEmail}
-                    onChange={(e) => setAdminEmail(e.target.value)}
+                    onChange={(e) => {
+                      setAdminEmail(e.target.value);
+                      setAuthError('');
+                    }}
+                    placeholder="Email"
                     required
                   />
                 </label>
                 <label className="form-field">
-                  <span>Buat Password Admin (minimal 6 karakter)</span>
+                  <span>Password (minimal 6 karakter)</span>
                   <input
                     type="password"
                     value={bootstrapPassword}
@@ -525,7 +522,7 @@ export function AdminPanelModal({
                       setBootstrapPassword(e.target.value);
                       setAuthError('');
                     }}
-                    placeholder="Buat password admin"
+                    placeholder="Buat password"
                     minLength={6}
                     required
                   />
@@ -537,14 +534,11 @@ export function AdminPanelModal({
                   disabled={authLoading}
                 >
                   <Lock size={16} />
-                  {authLoading ? 'Menyimpan...' : 'Aktifkan & Masuk'}
+                  {authLoading ? 'Menyimpan...' : 'Masuk'}
                 </button>
               </form>
             ) : (
               <form className="admin-pin-box" onSubmit={handleAdminLogin}>
-                <p>
-                  Masuk dengan email admin (<strong>{authStatus?.adminEmail || 'riekedevif@gmail.com'}</strong>) untuk akses penuh semua jadwal crew, pembuatan akun/password crew tambahan, dan pengaturan Tally.
-                </p>
                 <label className="form-field">
                   <span>Email</span>
                   <input
@@ -554,7 +548,7 @@ export function AdminPanelModal({
                       setAdminEmail(e.target.value);
                       setAuthError('');
                     }}
-                    placeholder="riekedevif@gmail.com"
+                    placeholder="Email"
                     required
                   />
                 </label>
@@ -567,7 +561,7 @@ export function AdminPanelModal({
                       setAdminPassword(e.target.value);
                       setAuthError('');
                     }}
-                    placeholder="Masukkan password admin"
+                    placeholder="Password"
                     required
                   />
                 </label>
@@ -578,7 +572,7 @@ export function AdminPanelModal({
                   disabled={authLoading}
                 >
                   <LogIn size={16} />
-                  {authLoading ? 'Memverifikasi...' : 'Masuk dengan Email'}
+                  {authLoading ? 'Memverifikasi...' : 'Masuk'}
                 </button>
               </form>
             )}
@@ -903,7 +897,7 @@ export function AdminPanelModal({
                         type="text"
                         value={newCrewName}
                         onChange={(e) => setNewCrewName(e.target.value)}
-                        placeholder="Contoh: Crew GM 4"
+                        placeholder="Nama crew"
                         minLength={2}
                         maxLength={40}
                         required
@@ -915,7 +909,7 @@ export function AdminPanelModal({
                         type="text"
                         value={newCrewUsername}
                         onChange={(e) => setNewCrewUsername(e.target.value)}
-                        placeholder="Contoh: CrewGM4"
+                        placeholder="Username"
                         minLength={3}
                         maxLength={32}
                         required

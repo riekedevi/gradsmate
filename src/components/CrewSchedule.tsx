@@ -5,7 +5,6 @@ import {
   ChevronLeft,
   ChevronRight,
   MapPin,
-  ShieldCheck,
   Users,
 } from 'lucide-react';
 import {
@@ -31,7 +30,6 @@ type CrewScheduleProps = {
   recordsById: Record<string, CrewScheduleRecord>;
   sessionUser: SessionUser | null;
   onSelectSlot: (slot: SelectedCrewSlot) => void;
-  onOpenAdminPanel: (dateKey: string) => void;
 };
 
 const WEEKDAY_LABELS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
@@ -47,7 +45,6 @@ export function CrewSchedule({
   recordsById,
   sessionUser,
   onSelectSlot,
-  onOpenAdminPanel,
 }: CrewScheduleProps) {
   const today = useMemo(() => new Date(), []);
   const todayKey = useMemo(() => toDateKey(today), [today]);
@@ -260,15 +257,6 @@ export function CrewSchedule({
                   </>
                 )}
               </span>
-              <button
-                type="button"
-                className="icon-circle-btn admin-icon-trigger"
-                onClick={() => onOpenAdminPanel(selectedDateKey)}
-                aria-label="Kelola jadwal crew"
-                title="Kelola jadwal crew"
-              >
-                <ShieldCheck size={15} />
-              </button>
             </div>
 
             <div className="schedule-detail-head">

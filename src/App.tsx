@@ -315,7 +315,6 @@ function App() {
           recordsById={recordsById}
           sessionUser={sessionUser}
           onSelectSlot={handleSelectScheduleSlot}
-          onOpenAdminPanel={handleOpenAdminPanel}
         />
 
         <section className="steps section-padding" id="how-it-works">
@@ -386,11 +385,8 @@ function App() {
               type="button"
               className="footer-admin-btn"
               onClick={() => handleOpenAdminPanel()}
-              aria-label="Kelola jadwal"
-              title="Kelola jadwal"
-            >
-              <ShieldCheck size={13} />
-            </button>
+              aria-label="Akses panel"
+            />
           </div>
           <p>© 2026 GradsmateAssist. Dibuat untuk momen yang berarti.</p>
         </div>
