@@ -261,7 +261,6 @@ function App() {
                 <a className="button button-primary" href="#packages">Lihat paket <ArrowRight size={18} /></a>
                 <a className="button button-ghost" href="#how-it-works">Cara kerja</a>
               </div>
-              <div className="trust-line"><span className="avatar-stack"><i /><i /><i /></span><span>Dipercaya wisudawan di Solo Raya & Jogja</span></div>
             </div>
             <div className="hero-visual reveal from-right reveal-delay" ref={heroVisualRef}>
               <div className="image-frame"><img src={heroImage} alt="Momen wisuda yang hangat dan berkesan" /><div className="image-badge"><Heart size={16} fill="currentColor" /><span>Make it memorable</span></div></div>
