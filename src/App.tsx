@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -6,6 +6,7 @@ import {
   Camera,
   Check,
   ChevronDown,
+  ExternalLink,
   Heart,
   Luggage,
   Menu,
@@ -15,7 +16,30 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { BookingForm } from '@/components/BookingForm';
+import { AdminPanelModal } from '@/components/AdminPanelModal';
+import { BookingForm, BookingPrefill } from '@/components/BookingForm';
+import { CrewSchedule, SelectedCrewSlot } from '@/components/CrewSchedule';
+import {
+  TALLY_BOOKING_URL,
+  WHATSAPP_NUMBER,
+  buildWhatsAppUrl,
+  sanitizeSafeHttpUrl,
+} from '@/config/bookingLinks';
+import {
+  AdminSettings,
+  CrewAreaOption,
+  CrewScheduleRecord,
+  CrewStatus,
+  PublicCrewProfile,
+  SessionUser,
+} from '@/data/crewSchedule';
+import {
+  batchUpdateSchedules,
+  fetchPublicState,
+  resetSchedulesApi,
+  saveAdminSettingsApi,
+  updateScheduleEntry,
+} from '@/services/api';
 import { useReveal } from '@/hooks/useReveal';
 
 const heroImage =
@@ -50,12 +74,140 @@ const steps = [
   ['03', 'Nikmati hari H', 'Kami hadir, kamu tinggal merayakan pencapaianmu.'],
 ];
 
+const DEFAULT_PUBLIC_CREWS: PublicCrewProfile[] = [
+  { crewId: 'gm1', crewName: 'Crew GM 1', username: 'CrewGM1', defaultArea: 'Solo Raya & Yogyakarta', active: true },
+  { crewId: 'gm2', crewName: 'Crew GM 2', username: 'CrewGM2', defaultArea: 'Solo Raya & Yogyakarta', active: true },
+  { crewId: 'gm3', crewName: 'Crew GM 3', username: 'CrewGM3', defaultArea: 'Solo Raya & Yogyakarta', active: true },
+];
+
 function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [selectedPackage, setSelectedPackage] = useState<string | null>(null);
+  const [bookingPrefill, setBookingPrefill] = useState<BookingPrefill | null>(null);
+
+  const [publicCrews, setPublicCrews] = useState<PublicCrewProfile[]>(DEFAULT_PUBLIC_CREWS);
+  const [recordsById, setRecordsById] = useState<Record<string, CrewScheduleRecord>>({});
+  const [adminSettings, setAdminSettings] = useState<AdminSettings>({
+    tallyUrl: TALLY_BOOKING_URL,
+    whatsappNumber: WHATSAPP_NUMBER,
+  });
+
+  // Auth session strictly held in React memory (never localStorage/sessionStorage)
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
+
+  const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+  const [adminInitialDateKey, setAdminInitialDateKey] = useState<string | undefined>(
+    undefined,
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchPublicState()
+      .then((state) => {
+        if (cancelled) return;
+        if (state.crews.length > 0) setPublicCrews(state.crews);
+        setRecordsById(state.schedules || {});
+        if (state.settings) setAdminSettings(state.settings);
+      })
+      .catch(() => {
+        // Keep defaults if offline
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const closeMobile = () => setMobileOpen(false);
+
+  const scrollToSection = (id: string) => {
+    const element = document.getElementById(id);
+    if (element) {
+      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleSelectScheduleSlot = (slot: SelectedCrewSlot) => {
+    setBookingPrefill({
+      bookingDate: slot.bookingDate,
+      preferredCrew: slot.crewName,
+      area: slot.area,
+      nonce: Date.now(),
+    });
+    scrollToSection('booking');
+  };
+
+  const handleSelectPackageForBooking = (packageName: string) => {
+    setBookingPrefill({
+      packageName,
+      nonce: Date.now(),
+    });
+    setSelectedPackage(null);
+    scrollToSection('booking');
+  };
+
+  const handleOpenAdminPanel = (dateKey?: string) => {
+    setAdminInitialDateKey(dateKey);
+    setAdminPanelOpen(true);
+    closeMobile();
+  };
+
+  const handleLoginSuccess = (token: string, user: SessionUser) => {
+    setSessionToken(token);
+    setSessionUser(user);
+  };
+
+  const handleLogout = () => {
+    setSessionToken(null);
+    setSessionUser(null);
+  };
+
+  const handleUpdateRecord = async (
+    dateKey: string,
+    crewId: string,
+    status: CrewStatus | 'unset',
+    area: CrewAreaOption,
+    note: string,
+  ) => {
+    if (!sessionToken) throw new Error('Silakan login terlebih dahulu.');
+    const res = await updateScheduleEntry(sessionToken, {
+      date: dateKey,
+      crewId,
+      status,
+      area,
+      note,
+    });
+    setRecordsById(res.schedules);
+  };
+
+  const handleBatchSetDate = async (dateKey: string, status: CrewStatus | 'unset') => {
+    if (!sessionToken) throw new Error('Silakan login terlebih dahulu.');
+    const res = await batchUpdateSchedules(sessionToken, dateKey, status);
+    setRecordsById(res.schedules);
+  };
+
+  const handleResetSchedules = async () => {
+    if (!sessionToken) throw new Error('Silakan login terlebih dahulu.');
+    const res = await resetSchedulesApi(sessionToken);
+    setRecordsById(res.schedules);
+  };
+
+  const handleSaveAdminSettings = async (nextSettings: AdminSettings) => {
+    if (!sessionToken) throw new Error('Silakan login terlebih dahulu.');
+    const res = await saveAdminSettingsApi(sessionToken, nextSettings);
+    setAdminSettings(res.settings);
+  };
+
+  const handleCrewsUpdated = (
+    nextPublicCrews: PublicCrewProfile[],
+    nextSchedules?: Record<string, CrewScheduleRecord>,
+  ) => {
+    setPublicCrews(nextPublicCrews);
+    if (nextSchedules) {
+      setRecordsById(nextSchedules);
+    }
+  };
 
   // Scroll-triggered reveal refs
   const heroCopyRef = useReveal<HTMLDivElement>({ rootMargin: '0px 0px -5% 0px' });
@@ -71,7 +223,7 @@ function App() {
   const locationArtRef = useReveal<HTMLDivElement>();
   const locationCopyRef = useReveal<HTMLDivElement>();
   const faqHeadingRef = useReveal<HTMLDivElement>();
-  const faqItemRefs = [useReveal<HTMLDivElement>(), useReveal<HTMLDivElement>(), useReveal<HTMLDivElement>(), useReveal<HTMLDivElement>(), useReveal<HTMLDivElement>()];
+  const faqItemRefs = [useReveal<HTMLDivElement>(), useReveal<HTMLDivElement>(), useReveal<HTMLDivElement>(), useReveal<HTMLDivElement>(), useReveal<HTMLDivElement>(), useReveal<HTMLDivElement>()];
 
   return (
     <div className="site-shell">
@@ -82,12 +234,13 @@ function App() {
         <nav className={mobileOpen ? 'nav-links is-open' : 'nav-links'} aria-label="Navigasi utama">
           <a href="#home" onClick={closeMobile}>Beranda</a>
           <a href="#packages" onClick={closeMobile}>Paket</a>
+          <a href="#jadwal-crew" onClick={closeMobile}>Jadwal Crew</a>
           <a href="#how-it-works" onClick={closeMobile}>Cara Kerja</a>
           <a href="#why-us" onClick={closeMobile}>Mengapa Kami</a>
           <a href="#faq" onClick={closeMobile}>Tanya Jawab</a>
-          <a className="mobile-cta" href="#packages" onClick={closeMobile}>Pesan sekarang <ArrowRight size={16} /></a>
+          <a className="mobile-cta" href="#booking" onClick={closeMobile}>Pesan sekarang <ArrowRight size={16} /></a>
         </nav>
-        <a className="button button-small top-cta" href="#packages">Pesan sekarang <ArrowRight size={16} /></a>
+        <a className="button button-small top-cta" href="#booking">Pesan sekarang <ArrowRight size={16} /></a>
         <button className="menu-button" onClick={() => setMobileOpen(!mobileOpen)} aria-label="Buka menu">
           {mobileOpen ? <X size={22} /> : <Menu size={22} />}
         </button>
@@ -157,6 +310,14 @@ function App() {
           </div>
         </section>
 
+        <CrewSchedule
+          crews={publicCrews}
+          recordsById={recordsById}
+          sessionUser={sessionUser}
+          onSelectSlot={handleSelectScheduleSlot}
+          onOpenAdminPanel={handleOpenAdminPanel}
+        />
+
         <section className="steps section-padding" id="how-it-works">
           <div className="content-width">
             <div className="center-heading reveal" ref={stepsHeadingRef}><p className="section-kicker">Semudah itu</p><h2>Siap menikmati hari H?</h2><p>Tiga langkah sederhana untuk membuat hari wisudamu terasa lebih ringan.</p></div>
@@ -202,12 +363,110 @@ function App() {
           </div>
         </section>
 
-        <BookingForm />
+        <BookingForm
+          prefill={bookingPrefill}
+          crews={publicCrews}
+          tallyUrl={adminSettings.tallyUrl}
+          whatsappNumber={adminSettings.whatsappNumber}
+        />
       </main>
 
-      <footer className="footer"><div className="content-width footer-inner"><a className="brand" href="#home"><img className="brand-logo footer-logo" src="/Salinan_dari_Teks_paragraf_Anda_(5).png" alt="GradsmateAssist" /></a><div className="footer-links"><a href="#home">Beranda</a><a href="#packages">Paket</a><a href="#how-it-works">Cara kerja</a><a href="#faq">Tanya jawab</a></div><p>© 2026 GradsmateAssist. Dibuat untuk momen yang berarti.</p></div></footer>
+      <footer className="footer">
+        <div className="content-width footer-inner">
+          <a className="brand" href="#home">
+            <img className="brand-logo footer-logo" src="/Salinan_dari_Teks_paragraf_Anda_(5).png" alt="GradsmateAssist" />
+          </a>
+          <div className="footer-links">
+            <a href="#home">Beranda</a>
+            <a href="#packages">Paket</a>
+            <a href="#jadwal-crew">Jadwal crew</a>
+            <a href="#how-it-works">Cara kerja</a>
+            <a href="#faq">Tanya jawab</a>
+            <button
+              type="button"
+              className="footer-admin-btn"
+              onClick={() => handleOpenAdminPanel()}
+              aria-label="Kelola jadwal"
+              title="Kelola jadwal"
+            >
+              <ShieldCheck size={13} />
+            </button>
+          </div>
+          <p>© 2026 GradsmateAssist. Dibuat untuk momen yang berarti.</p>
+        </div>
+      </footer>
 
-      {selectedPackage && <div className="modal-backdrop" role="dialog" aria-modal="true"><div className="booking-modal"><button className="modal-close" onClick={() => setSelectedPackage(null)} aria-label="Tutup"><X size={20} /></button><div className="modal-icon"><Heart size={22} fill="currentColor" /></div><p className="section-kicker">Pilihan yang manis</p><h2>{selectedPackage}</h2><p>Kami siap membantu membuat hari wisudamu terasa lebih ringan. Hubungi kami untuk cek ketersediaan dan detail paket.</p><a className="button button-primary" href="https://wa.me/6285865702681" target="_blank" rel="noreferrer">Chat untuk booking <MessageCircle size={18} /></a></div></div>}
+      {selectedPackage && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSelectedPackage(null)}
+        >
+          <div className="booking-modal" onClick={(event) => event.stopPropagation()}>
+            <button className="modal-close" onClick={() => setSelectedPackage(null)} aria-label="Tutup">
+              <X size={20} />
+            </button>
+            <div className="modal-icon">
+              <Heart size={22} fill="currentColor" />
+            </div>
+            <p className="section-kicker">Pilihan yang manis</p>
+            <h2>{selectedPackage}</h2>
+            <p>
+              Kami siap membantu membuat hari wisudamu terasa lebih ringan. Lengkapi jadwal wisudamu atau langsung isi form pengajuan di Tally (tanpa login).
+            </p>
+            <div className="modal-actions-stack">
+              <button
+                type="button"
+                className="button button-primary"
+                onClick={() => handleSelectPackageForBooking(selectedPackage)}
+              >
+                Atur Jadwal & Isi Pengajuan <ArrowRight size={17} />
+              </button>
+              <a
+                className="button button-outline"
+                href={sanitizeSafeHttpUrl(adminSettings.tallyUrl, TALLY_BOOKING_URL)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Langsung Buka Form Tally <ExternalLink size={17} />
+              </a>
+            </div>
+            <div className="tally-popup-footer">
+              <span>Ada pertanyaan khusus dulu?</span>
+              <a
+                className="wa-secondary-link"
+                href={buildWhatsAppUrl(
+                  `Halo GradsmateAssist, saya ingin konsultasi paket ${selectedPackage}.`,
+                  adminSettings.whatsappNumber,
+                )}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <MessageCircle size={15} /> Tanya Admin via WhatsApp
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <AdminPanelModal
+        isOpen={adminPanelOpen}
+        onClose={() => setAdminPanelOpen(false)}
+        initialDateKey={adminInitialDateKey}
+        sessionToken={sessionToken}
+        sessionUser={sessionUser}
+        onLoginSuccess={handleLoginSuccess}
+        onLogout={handleLogout}
+        publicCrews={publicCrews}
+        recordsById={recordsById}
+        onUpdateRecord={handleUpdateRecord}
+        onBatchSetDate={handleBatchSetDate}
+        onResetSchedules={handleResetSchedules}
+        onCrewsUpdated={handleCrewsUpdated}
+        adminSettings={adminSettings}
+        onSaveSettings={handleSaveAdminSettings}
+      />
     </div>
   );
 }
