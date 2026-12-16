@@ -394,7 +394,7 @@ export function BookingForm({
                     setPengajuanValues((prev) => ({ ...prev, namaLengkap: e.target.value }));
                     setErrorMessage('');
                   }}
-                  placeholder="Contoh: Budi Santoso"
+                  placeholder="Nama lengkap"
                   minLength={2}
                   maxLength={120}
                   required
@@ -412,7 +412,7 @@ export function BookingForm({
                     setPengajuanValues((prev) => ({ ...prev, whatsapp: e.target.value }));
                     setErrorMessage('');
                   }}
-                  placeholder="Contoh: 081234567890"
+                  placeholder="08.........."
                   minLength={9}
                   maxLength={18}
                   required
@@ -605,7 +605,7 @@ export function BookingForm({
                       setFixValues((prev) => ({ ...prev, namaPengisi: e.target.value }));
                       setErrorMessage('');
                     }}
-                    placeholder="Contoh: Budi Santoso"
+                    placeholder="Nama pengisi"
                     minLength={2}
                     maxLength={120}
                     required
@@ -623,7 +623,7 @@ export function BookingForm({
                       setFixValues((prev) => ({ ...prev, nomorPengisi: e.target.value }));
                       setErrorMessage('');
                     }}
-                    placeholder="Contoh: 081234567890"
+                    placeholder="08.........."
                     minLength={9}
                     maxLength={18}
                     required
@@ -673,7 +673,7 @@ export function BookingForm({
                         setFixValues((prev) => ({ ...prev, pembayaranDp: e.target.value }));
                         setErrorMessage('');
                       }}
-                      placeholder="Contoh: 50000"
+                      placeholder="Nominal DP"
                       required
                     />
                   </div>

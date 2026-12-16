@@ -54,6 +54,18 @@ export async function googleSignIn(): Promise<{
       user: result.user,
       accessToken: cachedAccessToken,
     };
+  } catch (err: unknown) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'auth/unauthorized-domain') {
+      const host = typeof window !== 'undefined' ? window.location.hostname : '';
+      throw new Error(
+        `Domain "${host}" belum didaftarkan di Firebase Authentication -> Settings -> Authorized domains (project ${firebaseConfig.projectId}).`,
+      );
+    }
+    throw err;
   } finally {
     isSigningIn = false;
   }

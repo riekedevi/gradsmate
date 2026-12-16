@@ -124,8 +124,12 @@ export function WorkspaceSyncTab({ adminToken }: WorkspaceSyncTabProps) {
       const res = await googleSignIn();
       setGoogleUser(res.user);
       setGoogleToken(res.accessToken);
-    } catch {
-      setAuthNotice('Masuk dengan Google dibatalkan atau pop-up diblokir browser. Silakan izinkan pop-up lalu coba lagi.');
+    } catch (err) {
+      setAuthNotice(
+        err instanceof Error
+          ? err.message
+          : 'Masuk dengan Google dibatalkan atau pop-up diblokir browser. Silakan izinkan pop-up lalu coba lagi.',
+      );
     } finally {
       setGoogleLoading(false);
     }
