@@ -28,6 +28,59 @@ type StoredScheduleRecord = {
   updatedBy: string;
 };
 
+type TarifChoice = 'A' | 'B';
+
+type StoredPengajuanRecord = {
+  id: string;
+  namaLengkap: string;
+  whatsapp: string;
+  tanggalWisuda: string;
+  hariWisuda: string;
+  durasiJam: number;
+  pilihanTarif: TarifChoice;
+  pilihanTarifLabel: string;
+  area?: string;
+  crewPilihan?: string;
+  catatan?: string;
+  submittedDate: string;
+  submittedTime: string;
+  createdAt: string;
+  syncedToSheet: boolean;
+  syncedAt?: string;
+  emailNotified: boolean;
+  notifiedAt?: string;
+};
+
+type StoredFixBookingRecord = {
+  id: string;
+  namaPengisi: string;
+  nomorPengisi: string;
+  tanggalBooking: string;
+  hariBooking: string;
+  jamMulai: string;
+  jamSelesai: string;
+  pembayaranDp: number;
+  crewPilihan?: string;
+  area?: string;
+  catatan?: string;
+  tanggalInputOtomatis: string;
+  jamInputOtomatis: string;
+  createdAt: string;
+  syncedToSheet: boolean;
+  syncedAt?: string;
+  emailNotified: boolean;
+  notifiedAt?: string;
+};
+
+type StoredWorkspaceSettings = {
+  spreadsheetId?: string;
+  spreadsheetTitle?: string;
+  spreadsheetUrl?: string;
+  pengajuanSheetName?: string;
+  fixBookingSheetName?: string;
+  adminNotifyEmail?: string;
+};
+
 type StoredSettings = {
   tallyUrl: string;
   whatsappNumber: string;
@@ -38,6 +91,11 @@ type ServerStore = {
   crews: StoredCrewAccount[];
   schedules: Record<string, StoredScheduleRecord>;
   settings: StoredSettings;
+  workspace: StoredWorkspaceSettings;
+  bookings: {
+    pengajuan: StoredPengajuanRecord[];
+    fixBookings: StoredFixBookingRecord[];
+  };
 };
 
 type SessionUser =
@@ -62,6 +120,31 @@ const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'riekedevif@gmail.com').trim().t
 const SESSION_SECRET =
   process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
+function loadOAuthAppMeta(): { clientId: string | null; projectNumber: string | null } {
+  try {
+    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (!fs.existsSync(cfgPath)) return { clientId: null, projectNumber: null };
+    const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+      oAuthClientId?: string;
+      messagingSenderId?: string;
+    };
+    return {
+      clientId:
+        typeof raw.oAuthClientId === 'string' && raw.oAuthClientId.trim()
+          ? raw.oAuthClientId.trim()
+          : null,
+      projectNumber:
+        typeof raw.messagingSenderId === 'string' && raw.messagingSenderId.trim()
+          ? raw.messagingSenderId.trim()
+          : null,
+    };
+  } catch {
+    return { clientId: null, projectNumber: null };
+  }
+}
+
+const OAUTH_APP_META = loadOAuthAppMeta();
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const STORE_PATH = path.resolve(DATA_DIR, 'store.json');
@@ -162,6 +245,10 @@ function loadStore(): ServerStore {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
 
+  const defaultWorkspace: StoredWorkspaceSettings = {
+    adminNotifyEmail: ADMIN_EMAIL,
+  };
+
   if (!fs.existsSync(STORE_PATH)) {
     const initial: ServerStore = {
       crews: buildDefaultCrews(),
@@ -169,6 +256,11 @@ function loadStore(): ServerStore {
       settings: {
         tallyUrl: 'https://tally.so/r/6DkeJA',
         whatsappNumber: '6285865702681',
+      },
+      workspace: defaultWorkspace,
+      bookings: {
+        pengajuan: [],
+        fixBookings: [],
       },
     };
     fs.writeFileSync(STORE_PATH, JSON.stringify(initial, null, 2), 'utf8');
@@ -186,6 +278,18 @@ function loadStore(): ServerStore {
         tallyUrl: parsed.settings?.tallyUrl || 'https://tally.so/r/6DkeJA',
         whatsappNumber: parsed.settings?.whatsappNumber || '6285865702681',
       },
+      workspace: {
+        adminNotifyEmail: parsed.workspace?.adminNotifyEmail || ADMIN_EMAIL,
+        spreadsheetId: parsed.workspace?.spreadsheetId,
+        spreadsheetTitle: parsed.workspace?.spreadsheetTitle,
+        spreadsheetUrl: parsed.workspace?.spreadsheetUrl,
+        pengajuanSheetName: parsed.workspace?.pengajuanSheetName,
+        fixBookingSheetName: parsed.workspace?.fixBookingSheetName,
+      },
+      bookings: {
+        pengajuan: Array.isArray(parsed.bookings?.pengajuan) ? parsed.bookings.pengajuan : [],
+        fixBookings: Array.isArray(parsed.bookings?.fixBookings) ? parsed.bookings.fixBookings : [],
+      },
     };
   } catch {
     return {
@@ -194,6 +298,11 @@ function loadStore(): ServerStore {
       settings: {
         tallyUrl: 'https://tally.so/r/6DkeJA',
         whatsappNumber: '6285865702681',
+      },
+      workspace: defaultWorkspace,
+      bookings: {
+        pengajuan: [],
+        fixBookings: [],
       },
     };
   }
@@ -345,6 +454,10 @@ function isValidDateKey(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
+function isValidTimeKey(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{2}:\d{2}$/.test(value);
+}
+
 function isValidArea(value: unknown): value is CrewAreaOption {
   return typeof value === 'string' && VALID_AREAS.includes(value as CrewAreaOption);
 }
@@ -357,6 +470,132 @@ function isValidHttpUrl(value: unknown): value is string {
   } catch {
     return false;
   }
+}
+
+function isValidEmail(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) && trimmed.length <= 160;
+}
+
+function extractSpreadsheetId(input: unknown): string | null {
+  if (typeof input !== 'string') return null;
+  const trimmed = input.trim();
+  const urlMatch = trimmed.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{10,120})/);
+  const candidate = urlMatch ? urlMatch[1] : trimmed;
+  if (/^[a-zA-Z0-9_-]{10,120}$/.test(candidate)) {
+    return candidate;
+  }
+  return null;
+}
+
+function quoteSheetRange(sheetName: string, range: string): string {
+  const safeName = sheetName.replace(/'/g, "''");
+  return `'${safeName}'!${range}`;
+}
+
+function getIndonesianDayName(dateKey: string): string {
+  const parsed = new Date(`${dateKey}T00:00:00+07:00`);
+  if (Number.isNaN(parsed.getTime())) return '';
+  return new Intl.DateTimeFormat('id-ID', {
+    weekday: 'long',
+    timeZone: 'Asia/Jakarta',
+  }).format(parsed);
+}
+
+function getNowJakartaParts() {
+  const now = new Date();
+  const dateDisplay = new Intl.DateTimeFormat('id-ID', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'Asia/Jakarta',
+  }).format(now);
+  const timeDisplay =
+    new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'Asia/Jakarta',
+    }).format(now) + ' WIB';
+  return {
+    iso: now.toISOString(),
+    dateDisplay,
+    timeDisplay,
+  };
+}
+
+function sanitizeHeaderField(value: string): string {
+  return value.replace(/[\r\n]/g, ' ').trim();
+}
+
+function encodeMimeSubject(subject: string): string {
+  const clean = sanitizeHeaderField(subject);
+  return `=?UTF-8?B?${Buffer.from(clean, 'utf8').toString('base64')}?=`;
+}
+
+const bookingSubmitAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function checkBookingRateLimit(req: Request, res: Response, next: NextFunction) {
+  const key = req.ip || 'unknown';
+  const now = Date.now();
+  const entry = bookingSubmitAttempts.get(key);
+  if (!entry || now > entry.resetAt) {
+    bookingSubmitAttempts.set(key, { count: 1, resetAt: now + 10 * 60 * 1000 });
+    next();
+    return;
+  }
+  if (entry.count >= 30) {
+    res.status(429).json({ error: 'Terlalu banyak pengiriman dalam waktu singkat. Coba lagi sebentar.' });
+    return;
+  }
+  entry.count += 1;
+  next();
+}
+
+type GoogleWorkspaceRequest = AuthedRequest & {
+  googleToken?: string;
+};
+
+function requireAdminWithGoogleToken(
+  req: GoogleWorkspaceRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  const adminTokenHeader = req.headers['x-admin-token'];
+  const adminToken = typeof adminTokenHeader === 'string' ? adminTokenHeader.trim() : '';
+  if (!adminToken) {
+    res.status(401).json({ error: 'Sesi admin diperlukan.' });
+    return;
+  }
+
+  const sessionUser = verifyToken(adminToken);
+  if (!sessionUser || sessionUser.role !== 'admin') {
+    res.status(403).json({ error: 'Hanya Admin yang dapat mengakses fitur Google Workspace.' });
+    return;
+  }
+
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({
+      error: 'Silakan masuk dengan Google Workspace terlebih dahulu.',
+      googleAuthExpired: true,
+    });
+    return;
+  }
+
+  const googleToken = authHeader.slice('Bearer '.length).trim();
+  if (!googleToken || /[\r\n\s]/.test(googleToken)) {
+    res.status(401).json({
+      error: 'Token Google tidak valid.',
+      googleAuthExpired: true,
+    });
+    return;
+  }
+
+  req.sessionUser = sessionUser;
+  req.googleToken = googleToken;
+  next();
 }
 
 function sanitizePublicCrews(crews: StoredCrewAccount[]) {
@@ -441,6 +680,76 @@ async function startServer() {
       token: signToken(user),
       user,
     });
+  });
+
+  app.post('/api/auth/admin/google', checkRateLimit, async (req, res) => {
+    const authHeader = req.headers.authorization;
+    const bodyToken = typeof req.body?.accessToken === 'string' ? req.body.accessToken.trim() : '';
+    const googleToken =
+      authHeader && authHeader.startsWith('Bearer ')
+        ? authHeader.slice('Bearer '.length).trim()
+        : bodyToken;
+
+    if (!googleToken || /[\r\n\s]/.test(googleToken)) {
+      res.status(400).json({ error: 'Token Google tidak valid.' });
+      return;
+    }
+
+    try {
+      const verifyRes = await fetch('https://oauth2.googleapis.com/tokeninfo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ access_token: googleToken }).toString(),
+      });
+
+      const info = (await verifyRes.json().catch(() => ({}))) as {
+        email?: string;
+        email_verified?: string | boolean;
+        aud?: string;
+        azp?: string;
+        exp?: string;
+      };
+
+      if (!verifyRes.ok) {
+        res.status(401).json({ error: 'Verifikasi akun Google gagal. Silakan coba lagi.' });
+        return;
+      }
+
+      const verifiedEmail =
+        typeof info.email === 'string' ? info.email.trim().toLowerCase() : '';
+      const isEmailVerified = info.email_verified === 'true' || info.email_verified === true;
+      const clientMatches =
+        (!OAUTH_APP_META.clientId && !OAUTH_APP_META.projectNumber) ||
+        (OAUTH_APP_META.clientId &&
+          (info.aud === OAUTH_APP_META.clientId || info.azp === OAUTH_APP_META.clientId)) ||
+        (OAUTH_APP_META.projectNumber &&
+          (String(info.aud || '').startsWith(`${OAUTH_APP_META.projectNumber}-`) ||
+            String(info.azp || '').startsWith(`${OAUTH_APP_META.projectNumber}-`)));
+
+      if (!isEmailVerified || !clientMatches) {
+        res.status(403).json({ error: 'Akun Google tidak terverifikasi untuk aplikasi ini.' });
+        return;
+      }
+
+      if (verifiedEmail !== ADMIN_EMAIL) {
+        res.status(403).json({
+          error: `Email ${verifiedEmail} tidak terdaftar sebagai Admin penuh.`,
+        });
+        return;
+      }
+
+      const user: SessionUser = {
+        role: 'admin',
+        email: ADMIN_EMAIL,
+        displayName: 'Admin Gradsmate',
+      };
+      res.json({
+        token: signToken(user),
+        user,
+      });
+    } catch {
+      res.status(502).json({ error: 'Gagal memverifikasi login Google.' });
+    }
   });
 
   app.post('/api/auth/admin/login', checkRateLimit, (req, res) => {
@@ -868,6 +1177,819 @@ async function startServer() {
       schedules: buildDefaultSchedules(),
     });
     res.json({ schedules: store.schedules });
+  });
+
+  // Public booking submissions (Form Pengajuan & Form Fix Booking)
+  app.post('/api/bookings/pengajuan', checkBookingRateLimit, (req, res) => {
+    const namaLengkap = typeof req.body?.namaLengkap === 'string' ? req.body.namaLengkap.trim() : '';
+    const whatsappRaw = typeof req.body?.whatsapp === 'string' ? req.body.whatsapp.trim() : '';
+    const whatsappDigits = whatsappRaw.replace(/\D/g, '');
+    const tanggalWisuda = req.body?.tanggalWisuda;
+    const durasiNum = Number(req.body?.durasiJam);
+    const pilihanTarif = req.body?.pilihanTarif;
+    const area = typeof req.body?.area === 'string' ? req.body.area.trim().slice(0, 60) : '';
+    const crewPilihan =
+      typeof req.body?.crewPilihan === 'string' ? req.body.crewPilihan.trim().slice(0, 60) : '';
+    const catatan = typeof req.body?.catatan === 'string' ? req.body.catatan.trim().slice(0, 500) : '';
+
+    if (namaLengkap.length < 2 || namaLengkap.length > 120) {
+      res.status(400).json({ error: 'Nama lengkap pengisi harus 2–120 karakter.' });
+      return;
+    }
+    if (whatsappDigits.length < 9 || whatsappDigits.length > 16) {
+      res.status(400).json({ error: 'Nomor WhatsApp aktif harus 9–16 digit.' });
+      return;
+    }
+    if (!isValidDateKey(tanggalWisuda)) {
+      res.status(400).json({ error: 'Tanggal wisuda tidak valid.' });
+      return;
+    }
+    if (!Number.isFinite(durasiNum) || durasiNum < 1 || durasiNum > 24) {
+      res.status(400).json({ error: 'Durasi pendampingan harus antara 1 sampai 24 jam.' });
+      return;
+    }
+    if (pilihanTarif !== 'A' && pilihanTarif !== 'B') {
+      res.status(400).json({ error: 'Pilihan tarif harus A (Tarif Normal) atau B (Pengajuan Tarif Khusus).' });
+      return;
+    }
+
+    const nowParts = getNowJakartaParts();
+    const hariWisuda = getIndonesianDayName(tanggalWisuda);
+    const entry: StoredPengajuanRecord = {
+      id: `PGJ-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+      namaLengkap,
+      whatsapp: whatsappDigits,
+      tanggalWisuda,
+      hariWisuda,
+      durasiJam: Math.round(durasiNum * 10) / 10,
+      pilihanTarif,
+      pilihanTarifLabel:
+        pilihanTarif === 'A' ? 'A. Tarif Normal' : 'B. Pengajuan Tarif Khusus',
+      area: area || undefined,
+      crewPilihan: crewPilihan || undefined,
+      catatan: catatan || undefined,
+      submittedDate: nowParts.dateDisplay,
+      submittedTime: nowParts.timeDisplay,
+      createdAt: nowParts.iso,
+      syncedToSheet: false,
+      emailNotified: false,
+    };
+
+    saveStore({
+      ...store,
+      bookings: {
+        ...store.bookings,
+        pengajuan: [entry, ...store.bookings.pengajuan].slice(0, 500),
+      },
+    });
+
+    res.status(201).json({ entry });
+  });
+
+  app.post('/api/bookings/fix-booking', checkBookingRateLimit, (req, res) => {
+    const confirmedWithAdmin = req.body?.confirmedWithAdmin === true;
+    const namaPengisi = typeof req.body?.namaPengisi === 'string' ? req.body.namaPengisi.trim() : '';
+    const nomorRaw = typeof req.body?.nomorPengisi === 'string' ? req.body.nomorPengisi.trim() : '';
+    const nomorDigits = nomorRaw.replace(/\D/g, '');
+    const tanggalBooking = req.body?.tanggalBooking;
+    const jamMulai = req.body?.jamMulai;
+    const jamSelesai = req.body?.jamSelesai;
+    const pembayaranDp = Number(req.body?.pembayaranDp);
+    const crewPilihan =
+      typeof req.body?.crewPilihan === 'string' ? req.body.crewPilihan.trim().slice(0, 60) : '';
+    const area = typeof req.body?.area === 'string' ? req.body.area.trim().slice(0, 60) : '';
+    const catatan = typeof req.body?.catatan === 'string' ? req.body.catatan.trim().slice(0, 500) : '';
+
+    if (!confirmedWithAdmin) {
+      res.status(400).json({ error: 'Konfirmasi dengan Admin via WhatsApp terlebih dahulu sebelum mengisi Fix Booking.' });
+      return;
+    }
+    if (namaPengisi.length < 2 || namaPengisi.length > 120) {
+      res.status(400).json({ error: 'Nama pengisi harus 2–120 karakter.' });
+      return;
+    }
+    if (nomorDigits.length < 9 || nomorDigits.length > 16) {
+      res.status(400).json({ error: 'Nomor pengisi harus 9–16 digit.' });
+      return;
+    }
+    if (!isValidDateKey(tanggalBooking)) {
+      res.status(400).json({ error: 'Tanggal booking tidak valid.' });
+      return;
+    }
+    if (!isValidTimeKey(jamMulai) || !isValidTimeKey(jamSelesai) || jamSelesai <= jamMulai) {
+      res.status(400).json({ error: 'Jam selesai harus lebih akhir dari jam mulai.' });
+      return;
+    }
+    if (!Number.isFinite(pembayaranDp) || pembayaranDp < 0 || pembayaranDp > 100_000_000) {
+      res.status(400).json({ error: 'Nominal pembayaran DP tidak valid.' });
+      return;
+    }
+
+    const nowParts = getNowJakartaParts();
+    const hariBooking = getIndonesianDayName(tanggalBooking);
+    const entry: StoredFixBookingRecord = {
+      id: `FIX-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`,
+      namaPengisi,
+      nomorPengisi: nomorDigits,
+      tanggalBooking,
+      hariBooking,
+      jamMulai,
+      jamSelesai,
+      pembayaranDp: Math.round(pembayaranDp),
+      crewPilihan: crewPilihan || undefined,
+      area: area || undefined,
+      catatan: catatan || undefined,
+      tanggalInputOtomatis: nowParts.dateDisplay,
+      jamInputOtomatis: nowParts.timeDisplay,
+      createdAt: nowParts.iso,
+      syncedToSheet: false,
+      emailNotified: false,
+    };
+
+    saveStore({
+      ...store,
+      bookings: {
+        ...store.bookings,
+        fixBookings: [entry, ...store.bookings.fixBookings].slice(0, 500),
+      },
+    });
+
+    res.status(201).json({ entry });
+  });
+
+  // Admin booking data & workspace settings
+  app.get('/api/admin/bookings', requireAdmin, (_req, res) => {
+    res.json({
+      pengajuan: store.bookings.pengajuan,
+      fixBookings: store.bookings.fixBookings,
+      workspace: store.workspace,
+    });
+  });
+
+  app.delete('/api/admin/bookings/:type/:id', requireAdmin, (req, res) => {
+    const type = req.params.type;
+    const id = req.params.id;
+    if (type !== 'pengajuan' && type !== 'fix') {
+      res.status(400).json({ error: 'Tipe data booking tidak valid.' });
+      return;
+    }
+
+    const nextBookings = {
+      pengajuan:
+        type === 'pengajuan'
+          ? store.bookings.pengajuan.filter((item) => item.id !== id)
+          : store.bookings.pengajuan,
+      fixBookings:
+        type === 'fix'
+          ? store.bookings.fixBookings.filter((item) => item.id !== id)
+          : store.bookings.fixBookings,
+    };
+
+    saveStore({
+      ...store,
+      bookings: nextBookings,
+    });
+
+    res.json({
+      pengajuan: store.bookings.pengajuan,
+      fixBookings: store.bookings.fixBookings,
+    });
+  });
+
+  app.put('/api/admin/workspace/settings', requireAdmin, (req, res) => {
+    const nextNotify = req.body?.adminNotifyEmail;
+    const unlinkSpreadsheet = req.body?.unlinkSpreadsheet === true;
+
+    const nextWorkspace: StoredWorkspaceSettings = { ...store.workspace };
+
+    if (nextNotify !== undefined) {
+      if (!isValidEmail(nextNotify)) {
+        res.status(400).json({ error: 'Email notifikasi admin tidak valid.' });
+        return;
+      }
+      nextWorkspace.adminNotifyEmail = nextNotify.trim();
+    }
+
+    if (unlinkSpreadsheet) {
+      delete nextWorkspace.spreadsheetId;
+      delete nextWorkspace.spreadsheetTitle;
+      delete nextWorkspace.spreadsheetUrl;
+      delete nextWorkspace.pengajuanSheetName;
+      delete nextWorkspace.fixBookingSheetName;
+    }
+
+    saveStore({
+      ...store,
+      workspace: nextWorkspace,
+    });
+
+    res.json({ workspace: store.workspace });
+  });
+
+  // Google Workspace proxy routes (Sheets & Gmail)
+  app.post('/api/workspace/sheets/create', requireAdminWithGoogleToken, async (req: GoogleWorkspaceRequest, res) => {
+    const token = req.googleToken!;
+    const title =
+      typeof req.body?.title === 'string' && req.body.title.trim().length >= 3
+        ? req.body.title.trim().slice(0, 80)
+        : 'GradsmateAssist - Data Pengajuan & Fix Booking';
+
+    try {
+      const createRes = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          properties: {
+            title,
+            locale: 'id_ID',
+            timeZone: 'Asia/Jakarta',
+          },
+          sheets: [
+            { properties: { title: 'Pengajuan' } },
+            { properties: { title: 'Fix Booking' } },
+          ],
+        }),
+      });
+
+      const createData = (await createRes.json().catch(() => ({}))) as {
+        spreadsheetId?: string;
+        spreadsheetUrl?: string;
+        properties?: { title?: string };
+        error?: { message?: string };
+      };
+
+      if (createRes.status === 401) {
+        res.status(401).json({
+          error: 'Sesi Google Workspace berakhir. Silakan login ulang dengan Google.',
+          googleAuthExpired: true,
+        });
+        return;
+      }
+
+      if (!createRes.ok || !createData.spreadsheetId) {
+        res.status(createRes.status || 500).json({
+          error: createData.error?.message || 'Gagal membuat Google Spreadsheet baru.',
+        });
+        return;
+      }
+
+      const spreadsheetId = createData.spreadsheetId;
+      // Add structured header rows to both Pengajuan and Fix Booking tabs
+      const headerRes = await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            valueInputOption: 'USER_ENTERED',
+            data: [
+              {
+                range: quoteSheetRange('Pengajuan', 'A1:K1'),
+                values: [
+                  [
+                    'ID Pengajuan',
+                    'Tanggal Input',
+                    'Jam Input',
+                    'Nama Lengkap Pengisi',
+                    'Nomor WhatsApp',
+                    'Tanggal Wisuda',
+                    'Hari',
+                    'Durasi (Jam)',
+                    'Pilihan Tarif',
+                    'Area / Crew',
+                    'Catatan',
+                  ],
+                ],
+              },
+              {
+                range: quoteSheetRange('Fix Booking', 'A1:K1'),
+                values: [
+                  [
+                    'ID Fix Booking',
+                    'Tanggal Input Otomatis',
+                    'Jam Input Otomatis',
+                    'Hari Otomatis',
+                    'Tanggal Booking',
+                    'Nama Pengisi',
+                    'Nomor Pengisi',
+                    'Jam Pendampingan',
+                    'Pembayaran DP (Rp)',
+                    'Crew / Area',
+                    'Catatan',
+                  ],
+                ],
+              },
+            ],
+          }),
+        },
+      );
+
+      if (!headerRes.ok) {
+        const errBody = (await headerRes.json().catch(() => ({}))) as {
+          error?: { message?: string };
+        };
+        res.status(headerRes.status).json({
+          error: errBody.error?.message || 'Spreadsheet terbuat, namun gagal menulis header kolom.',
+        });
+        return;
+      }
+
+      const nextWorkspace: StoredWorkspaceSettings = {
+        ...store.workspace,
+        spreadsheetId,
+        spreadsheetTitle: createData.properties?.title || title,
+        spreadsheetUrl:
+          createData.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+        pengajuanSheetName: 'Pengajuan',
+        fixBookingSheetName: 'Fix Booking',
+      };
+
+      saveStore({
+        ...store,
+        workspace: nextWorkspace,
+      });
+
+      res.json({ workspace: store.workspace });
+    } catch {
+      res.status(502).json({ error: 'Gagal terhubung ke Google Sheets API.' });
+    }
+  });
+
+  app.post('/api/workspace/sheets/link', requireAdminWithGoogleToken, async (req: GoogleWorkspaceRequest, res) => {
+    const token = req.googleToken!;
+    const spreadsheetId = extractSpreadsheetId(req.body?.spreadsheetInput);
+
+    if (!spreadsheetId) {
+      res.status(400).json({ error: 'Link atau ID Google Spreadsheet tidak valid.' });
+      return;
+    }
+
+    try {
+      const metaRes = await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=properties.title,spreadsheetUrl,sheets.properties.title`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        },
+      );
+
+      const metaData = (await metaRes.json().catch(() => ({}))) as {
+        properties?: { title?: string };
+        spreadsheetUrl?: string;
+        sheets?: Array<{ properties?: { title?: string } }>;
+        error?: { message?: string };
+      };
+
+      if (metaRes.status === 401) {
+        res.status(401).json({
+          error: 'Sesi Google Workspace berakhir. Silakan login ulang dengan Google.',
+          googleAuthExpired: true,
+        });
+        return;
+      }
+
+      if (!metaRes.ok) {
+        res.status(metaRes.status || 400).json({
+          error: metaData.error?.message || 'Tidak dapat mengakses Google Spreadsheet tersebut.',
+        });
+        return;
+      }
+
+      const existingTabs = (metaData.sheets || [])
+        .map((s) => s.properties?.title)
+        .filter((t): t is string => Boolean(t));
+
+      const requests: Array<{ addSheet: { properties: { title: string } } }> = [];
+      if (!existingTabs.includes('Pengajuan')) {
+        requests.push({ addSheet: { properties: { title: 'Pengajuan' } } });
+      }
+      if (!existingTabs.includes('Fix Booking')) {
+        requests.push({ addSheet: { properties: { title: 'Fix Booking' } } });
+      }
+
+      if (requests.length > 0) {
+        await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}:batchUpdate`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ requests }),
+        });
+
+        // Write headers into newly created tabs
+        const headerData: Array<{ range: string; values: string[][] }> = [];
+        if (!existingTabs.includes('Pengajuan')) {
+          headerData.push({
+            range: quoteSheetRange('Pengajuan', 'A1:K1'),
+            values: [
+              [
+                'ID Pengajuan',
+                'Tanggal Input',
+                'Jam Input',
+                'Nama Lengkap Pengisi',
+                'Nomor WhatsApp',
+                'Tanggal Wisuda',
+                'Hari',
+                'Durasi (Jam)',
+                'Pilihan Tarif',
+                'Area / Crew',
+                'Catatan',
+              ],
+            ],
+          });
+        }
+        if (!existingTabs.includes('Fix Booking')) {
+          headerData.push({
+            range: quoteSheetRange('Fix Booking', 'A1:K1'),
+            values: [
+              [
+                'ID Fix Booking',
+                'Tanggal Input Otomatis',
+                'Jam Input Otomatis',
+                'Hari Otomatis',
+                'Tanggal Booking',
+                'Nama Pengisi',
+                'Nomor Pengisi',
+                'Jam Pendampingan',
+                'Pembayaran DP (Rp)',
+                'Crew / Area',
+                'Catatan',
+              ],
+            ],
+          });
+        }
+        if (headerData.length > 0) {
+          await fetch(
+            `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values:batchUpdate`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                valueInputOption: 'USER_ENTERED',
+                data: headerData,
+              }),
+            },
+          );
+        }
+      }
+
+      const nextWorkspace: StoredWorkspaceSettings = {
+        ...store.workspace,
+        spreadsheetId,
+        spreadsheetTitle: metaData.properties?.title || 'Google Spreadsheet',
+        spreadsheetUrl:
+          metaData.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+        pengajuanSheetName: 'Pengajuan',
+        fixBookingSheetName: 'Fix Booking',
+      };
+
+      saveStore({
+        ...store,
+        workspace: nextWorkspace,
+      });
+
+      res.json({ workspace: store.workspace });
+    } catch {
+      res.status(502).json({ error: 'Gagal menghubungkan ke Google Spreadsheet.' });
+    }
+  });
+
+  app.post('/api/workspace/sheets/sync', requireAdminWithGoogleToken, async (req: GoogleWorkspaceRequest, res) => {
+    const token = req.googleToken!;
+    const spreadsheetId = extractSpreadsheetId(store.workspace.spreadsheetId);
+
+    if (!spreadsheetId) {
+      res.status(400).json({ error: 'Belum ada Google Spreadsheet yang ditautkan.' });
+      return;
+    }
+
+    const pengajuanPending = store.bookings.pengajuan.filter((p) => !p.syncedToSheet);
+    const fixPending = store.bookings.fixBookings.filter((f) => !f.syncedToSheet);
+
+    if (pengajuanPending.length === 0 && fixPending.length === 0) {
+      res.json({
+        syncedPengajuanCount: 0,
+        syncedFixCount: 0,
+        pengajuan: store.bookings.pengajuan,
+        fixBookings: store.bookings.fixBookings,
+      });
+      return;
+    }
+
+    try {
+      // Read spreadsheet metadata first to verify actual tab names (avoiding blind hardcoded tab assumptions)
+      const metaRes = await fetch(
+        `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}?fields=sheets.properties.title`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
+
+      if (metaRes.status === 401) {
+        res.status(401).json({
+          error: 'Sesi Google Workspace berakhir. Silakan masuk ulang dengan Google.',
+          googleAuthExpired: true,
+        });
+        return;
+      }
+
+      const metaData = (await metaRes.json().catch(() => ({}))) as {
+        sheets?: Array<{ properties?: { title?: string } }>;
+        error?: { message?: string };
+      };
+
+      if (!metaRes.ok) {
+        res.status(metaRes.status || 400).json({
+          error: metaData.error?.message || 'Gagal membaca metadata Google Spreadsheet.',
+        });
+        return;
+      }
+
+      const tabNames = (metaData.sheets || [])
+        .map((s) => s.properties?.title)
+        .filter((t): t is string => Boolean(t));
+
+      const pengajuanTab =
+        tabNames.find((t) => t === (store.workspace.pengajuanSheetName || 'Pengajuan')) ||
+        tabNames[0];
+      const fixTab =
+        tabNames.find((t) => t === (store.workspace.fixBookingSheetName || 'Fix Booking')) ||
+        tabNames[0];
+
+      if (!pengajuanTab || !fixTab) {
+        res.status(400).json({ error: 'Spreadsheet tidak memiliki tab yang valid.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+
+      if (pengajuanPending.length > 0) {
+        const rows = pengajuanPending.map((item) => [
+          item.id,
+          item.submittedDate,
+          item.submittedTime,
+          item.namaLengkap,
+          item.whatsapp,
+          item.tanggalWisuda,
+          item.hariWisuda,
+          item.durasiJam,
+          item.pilihanTarifLabel,
+          [item.area, item.crewPilihan].filter(Boolean).join(' · ') || '-',
+          item.catatan || '-',
+        ]);
+
+        const appendRes = await fetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+            quoteSheetRange(pengajuanTab, 'A1'),
+          )}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ values: rows }),
+          },
+        );
+
+        if (appendRes.status === 401) {
+          res.status(401).json({
+            error: 'Sesi Google Workspace berakhir. Silakan login ulang dengan Google.',
+            googleAuthExpired: true,
+          });
+          return;
+        }
+        if (!appendRes.ok) {
+          const err = (await appendRes.json().catch(() => ({}))) as { error?: { message?: string } };
+          res.status(appendRes.status || 500).json({
+            error: err.error?.message || 'Gagal menambahkan baris Pengajuan ke Google Sheets.',
+          });
+          return;
+        }
+      }
+
+      if (fixPending.length > 0) {
+        const rows = fixPending.map((item) => [
+          item.id,
+          item.tanggalInputOtomatis,
+          item.jamInputOtomatis,
+          item.hariBooking,
+          item.tanggalBooking,
+          item.namaPengisi,
+          item.nomorPengisi,
+          `${item.jamMulai} - ${item.jamSelesai}`,
+          item.pembayaranDp,
+          [item.crewPilihan, item.area].filter(Boolean).join(' · ') || '-',
+          item.catatan || '-',
+        ]);
+
+        const appendRes = await fetch(
+          `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${encodeURIComponent(
+            quoteSheetRange(fixTab, 'A1'),
+          )}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ values: rows }),
+          },
+        );
+
+        if (appendRes.status === 401) {
+          res.status(401).json({
+            error: 'Sesi Google Workspace berakhir. Silakan login ulang dengan Google.',
+            googleAuthExpired: true,
+          });
+          return;
+        }
+        if (!appendRes.ok) {
+          const err = (await appendRes.json().catch(() => ({}))) as { error?: { message?: string } };
+          res.status(appendRes.status || 500).json({
+            error: err.error?.message || 'Gagal menambahkan baris Fix Booking ke Google Sheets.',
+          });
+          return;
+        }
+      }
+
+      const pendingPengajuanIds = new Set(pengajuanPending.map((p) => p.id));
+      const pendingFixIds = new Set(fixPending.map((f) => f.id));
+
+      saveStore({
+        ...store,
+        bookings: {
+          pengajuan: store.bookings.pengajuan.map((item) =>
+            pendingPengajuanIds.has(item.id)
+              ? { ...item, syncedToSheet: true, syncedAt: nowIso }
+              : item,
+          ),
+          fixBookings: store.bookings.fixBookings.map((item) =>
+            pendingFixIds.has(item.id)
+              ? { ...item, syncedToSheet: true, syncedAt: nowIso }
+              : item,
+          ),
+        },
+      });
+
+      res.json({
+        syncedPengajuanCount: pengajuanPending.length,
+        syncedFixCount: fixPending.length,
+        pengajuan: store.bookings.pengajuan,
+        fixBookings: store.bookings.fixBookings,
+      });
+    } catch {
+      res.status(502).json({ error: 'Gagal menyinkronkan data ke Google Sheets.' });
+    }
+  });
+
+  app.post('/api/workspace/gmail/notify', requireAdminWithGoogleToken, async (req: GoogleWorkspaceRequest, res) => {
+    const token = req.googleToken!;
+    const recipient = sanitizeHeaderField(store.workspace.adminNotifyEmail || ADMIN_EMAIL);
+
+    if (!isValidEmail(recipient)) {
+      res.status(400).json({ error: 'Email penerima notifikasi admin tidak valid.' });
+      return;
+    }
+
+    const pengajuanToNotify = store.bookings.pengajuan.filter((p) => !p.emailNotified);
+    const fixToNotify = store.bookings.fixBookings.filter((f) => !f.emailNotified);
+    const includeAllIfEmpty = req.body?.includeAllIfEmpty === true;
+
+    const targetPengajuan =
+      pengajuanToNotify.length > 0
+        ? pengajuanToNotify
+        : includeAllIfEmpty
+          ? store.bookings.pengajuan.slice(0, 10)
+          : [];
+    const targetFix =
+      fixToNotify.length > 0
+        ? fixToNotify
+        : includeAllIfEmpty
+          ? store.bookings.fixBookings.slice(0, 10)
+          : [];
+
+    if (targetPengajuan.length === 0 && targetFix.length === 0) {
+      res.status(400).json({ error: 'Belum ada data Pengajuan atau Fix Booking baru untuk dikirim.' });
+      return;
+    }
+
+    const lines: string[] = [
+      'Notifikasi Data Booking Baru - GradsmateAssist',
+      '================================================',
+      '',
+    ];
+
+    if (targetPengajuan.length > 0) {
+      lines.push(`FORM PENGAJUAN (${targetPengajuan.length} data):`);
+      targetPengajuan.forEach((p, idx) => {
+        lines.push(
+          `${idx + 1}. ${p.namaLengkap} (${p.whatsapp})`,
+          `   Tanggal Wisuda : ${p.hariWisuda}, ${p.tanggalWisuda}`,
+          `   Durasi         : ${p.durasiJam} jam`,
+          `   Pilihan Tarif  : ${p.pilihanTarifLabel}`,
+          `   Waktu Pengisian: ${p.submittedDate} ${p.submittedTime}`,
+          '',
+        );
+      });
+    }
+
+    if (targetFix.length > 0) {
+      lines.push(`FORM FIX BOOKING (${targetFix.length} data):`);
+      targetFix.forEach((f, idx) => {
+        lines.push(
+          `${idx + 1}. ${f.namaPengisi} (${f.nomorPengisi})`,
+          `   Hari & Tanggal : ${f.hariBooking}, ${f.tanggalBooking}`,
+          `   Jam Pendamping : ${f.jamMulai} - ${f.jamSelesai}`,
+          `   Pembayaran DP  : Rp ${f.pembayaranDp.toLocaleString('id-ID')}`,
+          `   Input Otomatis : ${f.tanggalInputOtomatis} ${f.jamInputOtomatis}`,
+          '',
+        );
+      });
+    }
+
+    if (store.workspace.spreadsheetUrl) {
+      lines.push(`Buka Google Spreadsheet: ${store.workspace.spreadsheetUrl}`);
+    }
+
+    const subject = `Notif GradsmateAssist: ${targetPengajuan.length} Pengajuan & ${targetFix.length} Fix Booking`;
+    const rawMime = [
+      `To: ${recipient}`,
+      `Subject: ${encodeMimeSubject(subject)}`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=UTF-8',
+      '',
+      lines.join('\r\n'),
+    ].join('\r\n');
+
+    const encodedMessage = Buffer.from(rawMime, 'utf8').toString('base64url');
+
+    try {
+      const gmailRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ raw: encodedMessage }),
+      });
+
+      if (gmailRes.status === 401) {
+        res.status(401).json({
+          error: 'Sesi Google Workspace berakhir. Silakan masuk ulang dengan Google.',
+          googleAuthExpired: true,
+        });
+        return;
+      }
+
+      if (!gmailRes.ok) {
+        const err = (await gmailRes.json().catch(() => ({}))) as { error?: { message?: string } };
+        res.status(gmailRes.status || 500).json({
+          error: err.error?.message || 'Gagal mengirim notifikasi email via Gmail.',
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const notifiedPengajuanIds = new Set(targetPengajuan.map((p) => p.id));
+      const notifiedFixIds = new Set(targetFix.map((f) => f.id));
+
+      saveStore({
+        ...store,
+        bookings: {
+          pengajuan: store.bookings.pengajuan.map((item) =>
+            notifiedPengajuanIds.has(item.id)
+              ? { ...item, emailNotified: true, notifiedAt: nowIso }
+              : item,
+          ),
+          fixBookings: store.bookings.fixBookings.map((item) =>
+            notifiedFixIds.has(item.id)
+              ? { ...item, emailNotified: true, notifiedAt: nowIso }
+              : item,
+          ),
+        },
+      });
+
+      res.json({
+        sentTo: recipient,
+        notifiedCount: targetPengajuan.length + targetFix.length,
+        pengajuan: store.bookings.pengajuan,
+        fixBookings: store.bookings.fixBookings,
+      });
+    } catch {
+      res.status(502).json({ error: 'Gagal menghubungi Gmail API.' });
+    }
   });
 
   const isProd = process.env.NODE_ENV === 'production';

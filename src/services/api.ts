@@ -7,6 +7,13 @@ import {
   PublicCrewProfile,
   SessionUser,
 } from '@/data/crewSchedule';
+import {
+  FixBookingRecord,
+  FixBookingSubmitInput,
+  PengajuanRecord,
+  PengajuanSubmitInput,
+  WorkspaceSettings,
+} from '@/types/booking';
 
 export type PublicStateResponse = {
   crews: PublicCrewProfile[];
@@ -23,9 +30,18 @@ export type LoginResponse = {
   user: SessionUser;
 };
 
+export class WorkspaceApiError extends Error {
+  googleAuthExpired?: boolean;
+
+  constructor(message: string, googleAuthExpired?: boolean) {
+    super(message);
+    this.googleAuthExpired = googleAuthExpired;
+  }
+}
+
 async function requestJson<T>(
   url: string,
-  options?: RequestInit & { token?: string | null },
+  options?: RequestInit & { token?: string | null; adminToken?: string | null },
 ): Promise<T> {
   const headers = new Headers(options?.headers);
   if (options?.body && !headers.has('Content-Type')) {
@@ -34,15 +50,24 @@ async function requestJson<T>(
   if (options?.token) {
     headers.set('Authorization', `Bearer ${options.token}`);
   }
+  if (options?.adminToken) {
+    headers.set('X-Admin-Token', options.adminToken);
+  }
 
   const res = await fetch(url, {
     ...options,
     headers,
   });
 
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  const data = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    googleAuthExpired?: boolean;
+  } & T;
   if (!res.ok) {
-    throw new Error(data.error || 'Terjadi kendala saat menghubungi server.');
+    throw new WorkspaceApiError(
+      data.error || 'Terjadi kendala saat menghubungi server.',
+      data.googleAuthExpired,
+    );
   }
   return data;
 }
@@ -66,6 +91,14 @@ export function loginAdmin(email: string, password: string) {
   return requestJson<LoginResponse>('/api/auth/admin/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
+  });
+}
+
+export function loginAdminWithGoogle(googleToken: string) {
+  return requestJson<LoginResponse>('/api/auth/admin/google', {
+    method: 'POST',
+    token: googleToken,
+    body: JSON.stringify({}),
   });
 }
 
@@ -185,4 +218,125 @@ export function resetSchedulesApi(token: string) {
       token,
     },
   );
+}
+
+// Public Pengajuan & Fix Booking forms
+export function submitPengajuanApi(payload: PengajuanSubmitInput) {
+  return requestJson<{ entry: PengajuanRecord }>('/api/bookings/pengajuan', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function submitFixBookingApi(payload: FixBookingSubmitInput) {
+  return requestJson<{ entry: FixBookingRecord }>('/api/bookings/fix-booking', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+// Admin Booking & Google Workspace endpoints
+export function fetchAdminBookingsApi(adminToken: string) {
+  return requestJson<{
+    pengajuan: PengajuanRecord[];
+    fixBookings: FixBookingRecord[];
+    workspace: WorkspaceSettings;
+  }>('/api/admin/bookings', {
+    token: adminToken,
+  });
+}
+
+export function deleteAdminBookingApi(
+  adminToken: string,
+  type: 'pengajuan' | 'fix',
+  id: string,
+) {
+  return requestJson<{
+    pengajuan: PengajuanRecord[];
+    fixBookings: FixBookingRecord[];
+  }>(`/api/admin/bookings/${type}/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    token: adminToken,
+  });
+}
+
+export function updateWorkspaceSettingsApi(
+  adminToken: string,
+  payload: { adminNotifyEmail?: string; unlinkSpreadsheet?: boolean },
+) {
+  return requestJson<{ workspace: WorkspaceSettings }>(
+    '/api/admin/workspace/settings',
+    {
+      method: 'PUT',
+      token: adminToken,
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function createWorkspaceSheetApi(
+  adminToken: string,
+  googleToken: string,
+  title?: string,
+) {
+  return requestJson<{ workspace: WorkspaceSettings }>(
+    '/api/workspace/sheets/create',
+    {
+      method: 'POST',
+      token: googleToken,
+      adminToken,
+      body: JSON.stringify({ title }),
+    },
+  );
+}
+
+export function linkWorkspaceSheetApi(
+  adminToken: string,
+  googleToken: string,
+  spreadsheetInput: string,
+) {
+  return requestJson<{ workspace: WorkspaceSettings }>(
+    '/api/workspace/sheets/link',
+    {
+      method: 'POST',
+      token: googleToken,
+      adminToken,
+      body: JSON.stringify({ spreadsheetInput }),
+    },
+  );
+}
+
+export function syncWorkspaceSheetsApi(
+  adminToken: string,
+  googleToken: string,
+) {
+  return requestJson<{
+    syncedPengajuanCount: number;
+    syncedFixCount: number;
+    pengajuan: PengajuanRecord[];
+    fixBookings: FixBookingRecord[];
+  }>('/api/workspace/sheets/sync', {
+    method: 'POST',
+    token: googleToken,
+    adminToken,
+    body: JSON.stringify({}),
+  });
+}
+
+export function sendWorkspaceGmailNotifyApi(
+  adminToken: string,
+  googleToken: string,
+  includeAllIfEmpty = false,
+) {
+  return requestJson<{
+    sentTo: string;
+    notifiedCount: number;
+    pengajuan: PengajuanRecord[];
+    fixBookings: FixBookingRecord[];
+  }>('/api/workspace/gmail/notify', {
+    method: 'POST',
+    token: googleToken,
+    adminToken,
+    body: JSON.stringify({ includeAllIfEmpty }),
+  });
 }

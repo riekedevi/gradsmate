@@ -19,6 +19,7 @@ import {
 import { AdminPanelModal } from '@/components/AdminPanelModal';
 import { BookingForm, BookingPrefill } from '@/components/BookingForm';
 import { CrewSchedule, SelectedCrewSlot } from '@/components/CrewSchedule';
+import { logoutGoogle } from '@/firebase';
 import {
   TALLY_BOOKING_URL,
   WHATSAPP_NUMBER,
@@ -161,6 +162,7 @@ function App() {
   const handleLogout = () => {
     setSessionToken(null);
     setSessionUser(null);
+    logoutGoogle().catch(() => {});
   };
 
   const handleUpdateRecord = async (
